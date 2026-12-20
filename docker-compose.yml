@@ -1,0 +1,84 @@
+services:
+  payments-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payments_db
+      POSTGRES_USER: payments_user
+      POSTGRES_PASSWORD: payments_password
+    volumes:
+      - payments_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments_user -d payments_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  orders-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: orders_db
+      POSTGRES_USER: orders_user
+      POSTGRES_PASSWORD: orders_password
+    volumes:
+      - orders_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders_user -d orders_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: market_user
+      RABBITMQ_DEFAULT_PASS: market_password
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    ports:
+      - "127.0.0.1:15672:15672"
+
+  payments-service:
+    build: ./payments_service
+    environment:
+      DATABASE_URL: postgresql+psycopg://payments_user:payments_password@payments-db:5432/payments_db
+      RABBITMQ_URL: amqp://market_user:market_password@rabbitmq:5672/%2F
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  orders-service:
+    build: ./orders_service
+    environment:
+      DATABASE_URL: postgresql+psycopg://orders_user:orders_password@orders-db:5432/orders_db
+      RABBITMQ_URL: amqp://market_user:market_password@rabbitmq:5672/%2F
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8002:8000"
+
+  gateway:
+    image: nginx:1.28-alpine
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - payments-service
+      - orders-service
+
+volumes:
+  payments_data:
+  orders_data:
+  rabbitmq_data:
